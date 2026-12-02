@@ -56,6 +56,8 @@ int main(int argc, char *argv[])
 
         std::cerr << "Usage:\n"
                   << "  txt2img -u <username>\n"
+                  << "  txt2img --username <username>\n"
+                  << "  txt2img -l [port]\n"
                   << "  txt2img --listen [port]\n"
                   << "  txt2img <address> [port] -m \"message\"\n";
     }
