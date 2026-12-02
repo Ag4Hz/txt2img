@@ -5,6 +5,7 @@
 #include <boost/asio.hpp>
 
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -21,7 +22,9 @@
 #include <csignal>
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <unistd.h>
 #endif
 
@@ -243,12 +246,73 @@ namespace txt2img
         }
 #endif
 
-        asio::awaitable<void> receive_messages(tcp::acceptor &listener)
+        struct ShellPrompt
+        {
+#ifndef _WIN32
+            ShellPrompt()
+            {
+#if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
+                const char *terminal = std::getenv("TERM");
+                if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO) ||
+                    !terminal || std::string_view(terminal) == "dumb")
+                {
+                    return;
+                }
+
+                const auto parent = getppid();
+                std::ifstream process("/proc/" + std::to_string(parent) + "/comm");
+                std::string name;
+                if (std::getline(process, name) && name == "bash")
+                {
+                    group = getpgid(parent);
+                    descriptor = static_cast<int>(syscall(SYS_pidfd_open, parent, 0U));
+                }
+#endif
+            }
+
+            ~ShellPrompt()
+            {
+                if (available())
+                {
+                    close(descriptor);
+                }
+            }
+
+            ShellPrompt(const ShellPrompt &) = delete;
+            ShellPrompt &operator=(const ShellPrompt &) = delete;
+
+            bool available() const { return descriptor >= 0; }
+
+            bool is_editing() const
+            {
+                termios settings{};
+                return available() && group > 0 && tcgetpgrp(STDOUT_FILENO) == group &&
+                       tcgetattr(STDIN_FILENO, &settings) == 0 && !(settings.c_lflag & ICANON);
+            }
+
+            void redraw() const
+            {
+#if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
+                // Readline redraws its input when Bash handles SIGWINCH.
+                syscall(SYS_pidfd_send_signal, descriptor, SIGWINCH, nullptr, 0U);
+#endif
+            }
+
+        private:
+            pid_t group = -1;
+            int descriptor = -1;
+#endif
+        };
+
+        asio::awaitable<void> receive_messages(tcp::acceptor &listener,
+                                              [[maybe_unused]] const ShellPrompt &prompt)
         {
 #ifdef _WIN32
             const auto output = GetStdHandle(STD_OUTPUT_HANDLE);
             DWORD console_mode;
-            const bool shared_console = GetConsoleMode(output, &console_mode);
+            const bool shared_terminal = GetConsoleMode(output, &console_mode);
+#else
+            const bool shared_terminal = prompt.available();
 #endif
             for (;;)
             {
@@ -262,11 +326,9 @@ namespace txt2img
                 char buffer[4096];
                 bool received_message = false;
 
-#ifdef _WIN32
                 std::string message;
-                bool buffer_for_console = shared_console;
+                bool buffer_for_terminal = shared_terminal;
                 constexpr std::size_t render_limit = 64 * 1024;
-#endif
                 do
                 {
                     const auto count = co_await peer.async_read_some(
@@ -278,19 +340,16 @@ namespace txt2img
                     if (!received_message)
                     {
                         received_message = true;
-#ifdef _WIN32
-                        if (buffer_for_console)
+                        if (buffer_for_terminal)
                         {
                             message = prefix;
                         }
                         else
-#endif
                         {
                             std::cout << prefix;
                         }
                     }
-#ifdef _WIN32
-                    if (buffer_for_console)
+                    if (buffer_for_terminal)
                     {
                         if (count <= render_limit - message.size())
                         {
@@ -298,24 +357,34 @@ namespace txt2img
                             continue;
                         }
                         std::cout << message;
-                        buffer_for_console = false;
+                        buffer_for_terminal = false;
                     }
-#endif
                     std::cout.write(buffer, static_cast<std::streamsize>(count));
                 } while (!error);
 
                 if (received_message)
                 {
-#ifdef _WIN32
-                    if (buffer_for_console)
+                    if (buffer_for_terminal)
                     {
+#ifdef _WIN32
                         if (!write_above_prompt(output, message))
                         {
                             std::cout << message << std::endl;
                         }
+#else
+                        const bool redraw_prompt = prompt.is_editing();
+                        if (redraw_prompt)
+                        {
+                            std::cout << "\r\x1b[2K";
+                        }
+                        std::cout << message << std::endl;
+                        if (redraw_prompt)
+                        {
+                            prompt.redraw();
+                        }
+#endif
                     }
                     else
-#endif
                     {
                         std::cout << std::endl;
                     }
@@ -338,7 +407,8 @@ namespace txt2img
             io.stop();
         }
 
-        void run_listener(std::uint16_t port, const fs::path &directory, std::string_view token)
+        void run_listener(std::uint16_t port, const fs::path &directory, std::string_view token,
+                          const ShellPrompt &prompt)
         {
             if (!valid_token(token))
             {
@@ -368,7 +438,7 @@ namespace txt2img
                     std::rethrow_exception(error);
                 }
             };
-            asio::co_spawn(io, receive_messages(listener), report_error);
+            asio::co_spawn(io, receive_messages(listener, prompt), report_error);
             asio::co_spawn(io, wait_for_stop(io, state.ready_marker), report_error);
             state.publish(token);
             io.run();
@@ -378,7 +448,7 @@ namespace txt2img
 #ifdef _WIN32
     void run_listener_worker(std::uint16_t port, std::string_view token)
     {
-        run_listener(port, user_directory() / ".txt2img-listener", token);
+        run_listener(port, user_directory() / ".txt2img-listener", token, ShellPrompt{});
     }
 #endif
 
@@ -415,6 +485,7 @@ namespace txt2img
         CloseHandle(child.hThread);
         const std::unique_ptr<void, decltype(&CloseHandle)> process(child.hProcess, CloseHandle);
 #else
+        const ShellPrompt prompt;
         const auto child = fork();
         if (child < 0)
         {
@@ -427,7 +498,7 @@ namespace txt2img
                 throw std::system_error(errno, std::generic_category(), "Set listener process group");
             }
             std::signal(SIGTTOU, SIG_IGN);
-            run_listener(port, directory, token);
+            run_listener(port, directory, token, prompt);
             return;
         }
 #endif
