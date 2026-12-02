@@ -82,6 +82,6 @@ Open a terminal in the repository root. Start the listener, set your sender name
 ./build/txt2img -k
 ```
 
-The listener prints `Bob: Hello, Alice`. The `-u` option (also `--username`) saves the display name for later sends. The `-l` option (also `--listen`) starts one background listener per user account and returns to your prompt. Incoming messages print in the terminal that started it, including while you're typing. Run `-k` or `--kill` to stop it.
+The listener prints `[127.0.0.1] Bob: Hello, Alice`. The address is the connected peer's IPv4 address. The `-u` option (also `--username`) saves the display name for later sends. The `-l` option (also `--listen`) starts one background listener per user account and returns to your prompt. Incoming messages print in the terminal that started it, including while you're typing. Run `-k` or `--kill` to stop it.
 
 The default port is `7777`. For a custom port, use `--listen 9000` on the receiver and `127.0.0.1 9000 -m "Hello"` on the sender. To send between two computers on a LAN, use the receiver's LAN IPv4 address and allow inbound TCP on the chosen port in its firewall.

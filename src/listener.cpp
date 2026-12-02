@@ -253,8 +253,14 @@ namespace txt2img
             for (;;)
             {
                 auto peer = co_await listener.async_accept(asio::use_awaitable);
+                boost::system::error_code endpoint_error;
+                const auto remote = peer.remote_endpoint(endpoint_error);
+                const std::string sender_address = endpoint_error ? "unknown" : remote.address().to_string();
+                const std::string prefix = "[" + sender_address + "] ";
+
                 boost::system::error_code error;
                 char buffer[4096];
+                bool received_message = false;
 
 #ifdef _WIN32
                 std::string message;
@@ -265,6 +271,24 @@ namespace txt2img
                 {
                     const auto count = co_await peer.async_read_some(
                         asio::buffer(buffer), asio::redirect_error(asio::use_awaitable, error));
+                    if (count == 0)
+                    {
+                        continue;
+                    }
+                    if (!received_message)
+                    {
+                        received_message = true;
+#ifdef _WIN32
+                        if (buffer_for_console)
+                        {
+                            message = prefix;
+                        }
+                        else
+#endif
+                        {
+                            std::cout << prefix;
+                        }
+                    }
 #ifdef _WIN32
                     if (buffer_for_console)
                     {
@@ -280,18 +304,21 @@ namespace txt2img
                     std::cout.write(buffer, static_cast<std::streamsize>(count));
                 } while (!error);
 
+                if (received_message)
+                {
 #ifdef _WIN32
-                if (buffer_for_console)
-                {
-                    if (!message.empty() && !write_above_prompt(output, message))
+                    if (buffer_for_console)
                     {
-                        std::cout << message << std::endl;
+                        if (!write_above_prompt(output, message))
+                        {
+                            std::cout << message << std::endl;
+                        }
                     }
-                }
-                else
+                    else
 #endif
-                {
-                    std::cout << std::endl;
+                    {
+                        std::cout << std::endl;
+                    }
                 }
                 if (error != asio::error::eof)
                 {
