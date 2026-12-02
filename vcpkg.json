@@ -1,0 +1,12 @@
+{
+    "name": "txt2img",
+    "version-string": "0.1.0",
+    "dependencies": [
+        "boost-asio",
+        "gtest",
+        "libpng",
+        "libsodium",
+        "nlohmann-json",
+        "sqlite3"
+    ]
+}
