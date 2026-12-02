@@ -29,24 +29,38 @@ int main(int argc, char *argv[])
     try
     {
         const std::string_view command = argc > 1 ? argv[1] : "";
+        const bool setting_username = command == "-u" || command == "--username";
+        const bool starting_listener = command == "-l" || command == "--listen";
+        const bool stopping_listener = command == "-k" || command == "--kill";
 
-        // Set username if --username / -u argument is provided
-        if ((command == "-u" || command == "--username") && argc == 3)
+#ifdef _WIN32
+        if (command == "--listener-worker" && argc == 4)
+        {
+            txt2img::run_listener_worker(parse_port(argv[2]), argv[3]);
+            return 0;
+        }
+#endif
+
+        if (setting_username && argc == 3)
         {
             txt2img::set_username(argv[2]);
             return 0;
         }
 
-        // Start listening if --listen / -l argument is provided
-        if ((command == "--listen" || command == "-l") && (argc == 2 || argc == 3))
+        if (starting_listener && (argc == 2 || argc == 3))
         {
             const auto port = argc == 3 ? parse_port(argv[2]) : txt2img::default_port;
-            txt2img::listen(port);
+            txt2img::start_listener(port);
             return 0;
         }
 
-        // If the command is not -u / --username or --listen / -l, and the arguments match the pattern for sending a message, send the message to the specified address and port
-        if (command != "-u" && command != "--username" && command != "--listen" && command != "-l" &&
+        if (stopping_listener && argc == 2)
+        {
+            txt2img::stop_listener();
+            return 0;
+        }
+
+        if (!setting_username && !starting_listener && !stopping_listener &&
             (argc == 4 || argc == 5) && std::string_view(argv[argc - 2]) == "-m")
         {
             const auto port = argc == 5 ? parse_port(argv[2]) : txt2img::default_port;
@@ -59,6 +73,7 @@ int main(int argc, char *argv[])
                   << "  txt2img --username <username>\n"
                   << "  txt2img -l [port]\n"
                   << "  txt2img --listen [port]\n"
+                  << "  txt2img -k | --kill\n"
                   << "  txt2img <address> [port] -m \"message\"\n";
     }
     catch (const std::exception &error)

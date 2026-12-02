@@ -12,8 +12,14 @@ namespace txt2img
     // Sets the username for the txt2img client
     void set_username(std::string_view username);
 
-    // Starts listening for incoming connections on the specified port
-    void listen(std::uint16_t port);
+    // Starts a background listener that writes to the current terminal
+    void start_listener(std::uint16_t port);
+    void stop_listener();
+
+#ifdef _WIN32
+    // Entry point for the listener process started by start_listener
+    void run_listener_worker(std::uint16_t port, std::string_view token);
+#endif
 
     // Sends a message to the txt2img server at the specified address and port
     void send_message(const char *address, std::uint16_t port, std::string_view message);

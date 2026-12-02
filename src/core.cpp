@@ -1,12 +1,10 @@
 #include <txt2img/core/core.hpp>
+#include "user_path.hpp"
 
 #include <utility>
 #include <boost/asio.hpp>
 
-#include <cstdlib>
-#include <filesystem>
 #include <fstream>
-#include <iostream>
 #include <stdexcept>
 #include <string>
 
@@ -20,18 +18,7 @@ namespace txt2img
 
         std::filesystem::path username_path()
         {
-#ifdef _WIN32
-            const char *home = std::getenv("USERPROFILE");
-#else
-            const char *home = std::getenv("HOME");
-#endif
-
-            if (home == nullptr || *home == '\0')
-            {
-                throw std::runtime_error("Could not find your home directory");
-            }
-
-            return std::filesystem::path(home) / ".txt2img-username";
+            return user_directory() / ".txt2img-username";
         }
 
         std::string load_username()
@@ -63,34 +50,6 @@ namespace txt2img
         if (!file)
         {
             throw std::runtime_error("Could not save your username");
-        }
-    }
-
-    void listen(std::uint16_t port)
-    {
-        asio::io_context io;
-        tcp::acceptor listener(io, tcp::endpoint(tcp::v4(), port));
-
-        std::cout << "Listening on port " << port << std::endl;
-
-        for (;;)
-        {
-            auto peer = listener.accept();
-            boost::system::error_code error;
-            char buffer[4096];
-
-            do
-            {
-                const auto count = peer.read_some(asio::buffer(buffer), error);
-                std::cout.write(buffer, static_cast<std::streamsize>(count));
-            } while (!error);
-
-            std::cout << std::endl;
-
-            if (error != asio::error::eof)
-            {
-                std::cerr << "Receive failed: " << error.message() << '\n';
-            }
         }
     }
 
